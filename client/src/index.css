@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Familjen Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --color-paper: #ebeff2;
+  --color-sheet: #f7f9fa;
+  --color-ink: #17212f;
+  --color-steel: #566577;
+  --color-rule: #c8d0d7;
+  --color-tag: #f0b429;
+  --color-tagdeep: #7a4f00;
+  --color-ok: #1e7b58;
+  --color-bad: #b42318;
+}
+
+html, body, #root { min-height: 100%; }
+body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
+h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.01em; }
+:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; padding: .55rem 1rem;
+  font-weight: 600; font-size: .9rem; border: 1.5px solid var(--color-ink); border-radius: 3px; cursor: pointer;
+  transition: background-color .12s, color .12s; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn-primary { background: var(--color-ink); color: var(--color-sheet); }
+.btn-primary:hover:not(:disabled) { background: #0d1520; }
+.btn-tag { background: var(--color-tag); color: var(--color-ink); }
+.btn-tag:hover:not(:disabled) { background: #e0a419; }
+.btn-quiet { background: transparent; color: var(--color-ink); border-color: var(--color-rule); }
+.btn-quiet:hover:not(:disabled) { border-color: var(--color-ink); }
+.btn-danger { background: transparent; color: var(--color-bad); border-color: var(--color-bad); }
+.btn-danger:hover:not(:disabled) { background: var(--color-bad); color: white; }
+.btn-sm { padding: .3rem .65rem; font-size: .82rem; }
+
+.field { width: 100%; padding: .6rem .75rem; background: var(--color-sheet); border: 1.5px solid var(--color-rule);
+  border-radius: 3px; font: inherit; }
+.field:focus { border-color: var(--color-ink); outline: none; box-shadow: 0 0 0 3px rgba(240,180,41,.45); }
+.label { display: block; font-size: .85rem; font-weight: 600; margin-bottom: .3rem; }
+.hint { font-size: .8rem; color: var(--color-steel); margin-top: .25rem; }
