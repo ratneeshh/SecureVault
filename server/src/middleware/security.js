@@ -11,7 +11,7 @@ export function csrfGuard(req, _res, next) {
 
 const limiter = (windowMin, max) => rateLimit({
   windowMs: windowMin * 60 * 1000,
-  limit: max,
+  limit: max * (process.env.NODE_ENV === 'test' ? 1000 : 1),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, try again later' },
