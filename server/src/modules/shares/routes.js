@@ -126,5 +126,5 @@ publicRouter.post('/:token/download', ah(async (req, res) => {
   const file = await File.findById(share.fileId);
   if (!file) throw NOT_FOUND();
   await logActivity(req, 'SHARE_DOWNLOADED', { shareId: share._id, fileId: file._id, ownerId: share.ownerId });
-  streamDecrypted(res, file);
+  await streamDecrypted(res, file);
 }));

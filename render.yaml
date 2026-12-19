@@ -1,0 +1,39 @@
+# Render blueprint: one web service that builds the React client and serves it from the API.
+# Secrets (sync: false) are entered in the Render dashboard, never committed.
+services:
+  - type: web
+    name: securevault
+    runtime: node
+    plan: free
+    buildCommand: cd client && npm ci && npm run build && cd ../server && npm ci
+    startCommand: cd server && npm run start:prod
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: SERVE_CLIENT_DIR
+        value: ../client/dist
+      - key: STORAGE_DRIVER
+        value: s3
+      - key: S3_REGION
+        value: auto
+      - key: MAX_FILE_MB
+        value: "50"
+      - key: KEK_CURRENT_VERSION
+        value: "1"
+      - key: CLIENT_ORIGIN        # your public URL, e.g. https://securevault-xxxx.onrender.com
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: KEK_V1
+        sync: false
+      - key: S3_BUCKET
+        sync: false
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false

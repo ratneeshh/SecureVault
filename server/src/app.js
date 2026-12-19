@@ -2,6 +2,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
+import path from 'node:path';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/errors.js';
 import { apiLimiter, csrfGuard } from './middleware/security.js';
@@ -25,6 +26,23 @@ app.use('/api/files', fileRoutes);
 app.use('/api/shares', shareOwnerRoutes);
 app.use('/api/s', sharePublicRoutes);
 app.use('/api/activity', activityRoutes);
+
+// Unknown API paths always get JSON, never the SPA page.
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
+// Production: serve the built React app from the same origin as the API.
+if (env.SERVE_CLIENT_DIR) {
+  const dir = path.resolve(env.SERVE_CLIENT_DIR);
+  app.use(express.static(dir, {
+    index: false,
+    maxAge: '1h',
+    setHeaders: (res, p) => { if (p.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache'); },
+  }));
+  app.get('*', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(dir, 'index.html'));
+  });
+}
 
 app.use((_req, res) => res.status(404).json({ error: 'Not found' }));
 app.use(errorHandler);

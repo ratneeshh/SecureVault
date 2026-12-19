@@ -1,10 +1,12 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { mkdir, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-// Storage interface: put(key, ...streams), createReadStream(key), delete(key).
-// Swap this for an S3/R2 adapter later without touching the rest of the app.
+// Storage interface (shared with S3Storage):
+//   put(key, ...streams)  pipe streams into storage; rejects on any failure
+//   openRead(key)         resolves to a Readable (rejects if the object is missing)
+//   delete(key)           removes the object; no error if it is already gone
 export class LocalStorage {
   constructor(dir) { this.dir = path.resolve(dir); }
 
@@ -14,11 +16,20 @@ export class LocalStorage {
   }
 
   async put(key, ...streams) {
+    const p = this.#p(key);
     await mkdir(this.dir, { recursive: true });
-    await pipeline(...streams, createWriteStream(this.#p(key), { flags: 'wx' }));
+    try {
+      await pipeline(...streams, createWriteStream(p, { flags: 'wx' }));
+    } catch (e) {
+      await rm(p, { force: true }); // never leave a partial blob
+      throw e;
+    }
   }
 
-  createReadStream(key) { return createReadStream(this.#p(key)); }
+  async openRead(key) {
+    const fh = await open(this.#p(key), 'r');
+    return fh.createReadStream();
+  }
 
   async delete(key) { await rm(this.#p(key), { force: true }); }
 }

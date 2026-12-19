@@ -167,14 +167,14 @@ describe('encrypted file storage', () => {
   test('files over the size limit are rejected (413) and leave no blob behind', async () => {
     const u = await registerUser();
     const before = (await readdir(STORAGE_DIR)).length;
-    const { res } = await upload(u.cookie, randomBytes(1.5 * 1024 * 1024), 'toobig.bin');
+    const { res } = await upload(u.cookie, Buffer.alloc(1.5 * 1024 * 1024, 'a'), 'toobig.bin');
     assert.equal(res.status, 413);
     assert.equal((await readdir(STORAGE_DIR)).length, before);
   });
 
   test('tampered blob on disk -> download fails instead of returning bad data', async () => {
     const u = await registerUser();
-    const plain = randomBytes(150_000);
+    const plain = Buffer.concat([Buffer.from('DATA'), randomBytes(150_000)]);
     const { json } = await upload(u.cookie, plain);
     const doc = await File.findById(json.file.id);
     const p = path.join(STORAGE_DIR, doc.storageKey);
@@ -189,6 +189,41 @@ describe('encrypted file storage', () => {
     } catch { /* connection aborted mid-stream: expected */ }
     assert.ok(body === null || !body.equals(plain), 'tampered file must never decrypt to the original');
     assert.ok(body === null || body.length < plain.length, 'no complete file may be delivered');
+  });
+
+  test('native executables are rejected by content (415) even when renamed, leaving no blob', async () => {
+    const u = await registerUser();
+    const before = (await readdir(STORAGE_DIR)).length;
+    const samples = {
+      'windows.exe': Buffer.concat([Buffer.from('MZ'), randomBytes(5000)]),
+      'renamed.pdf': Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46]), randomBytes(5000)]),
+      'mac.txt': Buffer.concat([Buffer.from([0xcf, 0xfa, 0xed, 0xfe]), randomBytes(5000)]),
+      'tiny.exe': Buffer.from('MZ'),
+    };
+    for (const [name, data] of Object.entries(samples)) {
+      const { res } = await upload(u.cookie, data, name);
+      assert.equal(res.status, 415, name);
+      await res.text();
+    }
+    assert.equal((await readdir(STORAGE_DIR)).length, before);
+    const list = await (await api('GET', '/api/files', { cookie: u.cookie })).json();
+    assert.equal(list.files.length, 0);
+  });
+
+  test('ordinary files (pdf, png, text, zip) are accepted', async () => {
+    const u = await registerUser();
+    const files = {
+      'a.pdf': Buffer.from('%PDF-1.7\n...'),
+      'b.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]),
+      'c.txt': Buffer.from('hello'),
+      'd.zip': Buffer.from([0x50, 0x4b, 0x03, 0x04, 9, 9, 9]),
+      'e.txt': Buffer.from('a'),
+    };
+    for (const [name, data] of Object.entries(files)) {
+      const { res } = await upload(u.cookie, data, name);
+      assert.equal(res.status, 201, name);
+      await res.text();
+    }
   });
 
   test('file names are sanitised', async () => {
@@ -252,7 +287,7 @@ describe('share links', () => {
 
   test('download cap holds under 20 parallel requests: exactly 3 succeed', async () => {
     const u = await registerUser();
-    const plain = randomBytes(20_000);
+    const plain = Buffer.concat([Buffer.from('DATA'), randomBytes(20_000)]);
     const { json } = await upload(u.cookie, plain);
     const { token, id } = await makeShare(u.cookie, json.file.id, { maxDownloads: 3 });
 

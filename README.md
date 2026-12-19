@@ -4,7 +4,7 @@ Encrypted file storage and sharing. Files are encrypted before they reach the di
 
 **Stack:** Node.js, Express, MongoDB (Mongoose), React, Vite, Tailwind CSS
 **Crypto:** AES-256-GCM (chunked streaming), envelope encryption (per-file key wrapped by a master key), Argon2id
-**Tests:** 39 passing (15 crypto unit tests, 24 API integration tests including a concurrency test)
+**Tests:** 52 passing (crypto, executable blocker, storage adapters, and 26 API integration tests including a concurrency test)
 
 <!-- Add screenshots: save PNGs in docs/screenshots/ and reference them here, for example:
 ![Files](docs/screenshots/files.png) -->
@@ -13,6 +13,8 @@ Encrypted file storage and sharing. Files are encrypted before they reach the di
 
 - Register, sign in, sign out with server-side sessions (HttpOnly, SameSite=Strict cookie)
 - Upload files: streamed, size-limited, encrypted in 64 KB chunks, never held whole in memory
+- Native executables (Windows, Linux, macOS) are rejected by their magic bytes, whatever the file is named
+- Storage on local disk for development or any S3-compatible bucket (Cloudflare R2, AWS S3, MinIO) for deployment
 - Download with on-the-fly decryption; every chunk is authenticated before it is released
 - Share links with expiry, maximum downloads, optional password, and revocation
 - Activity log, including anonymous access to your share links
@@ -62,14 +64,15 @@ server/
   src/
     config/        environment validation (zod)
     crypto/        chunkCipher.js, envelope.js, keys.js, tokens.js
-    storage/       storage adapter (local disk; S3/R2 planned)
+    storage/       storage adapters: local disk and S3-compatible (R2, S3, MinIO)
     models/        Mongoose models
     middleware/    auth, CSRF guard, rate limits, error handling
     modules/       auth, files, shares, activity
   tests/           crypto unit tests + API integration tests
 client/
   src/             React app (pages, components, API helpers)
-docs/              security design and limitations
+docs/              security design, limitations, deployment guide
+render.yaml        Render blueprint
 ```
 
 ## Run locally
@@ -104,6 +107,8 @@ npm run test:integration   # needs MongoDB; uses a separate securevault_test dat
 npm test                   # everything
 ```
 
+The storage adapter tests also run against an S3-compatible server when `S3_TEST_ENDPOINT`, `S3_TEST_BUCKET`, `S3_TEST_ACCESS_KEY` and `S3_TEST_SECRET_KEY` are set (for example a local MinIO).
+
 What the integration tests cover: authentication and lockout, session invalidation, CSRF guard, Argon2id storage, ciphertext on disk, tamper detection, size-limit handling, IDOR checks across users, NoSQL-injection payloads, hashed share tokens, the 20-parallel-download cap, expired and revoked links, password handling, response headers, and the activity log.
 
 ## API
@@ -129,9 +134,14 @@ All state-changing requests need the header `X-Requested-With: SecureVault`.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the threat model, what is and isn't protected, and known limitations. The short version: this protects against leaks of the database or the storage, stolen or guessed share links, and tampered files. It does **not** protect against a fully compromised running server, because the server holds the keys while serving downloads.
 
+## Deploying
+
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): Render for the app, MongoDB Atlas for metadata, Cloudflare R2 for encrypted files, all on free tiers.
+
 ## Roadmap
 
-- [ ] S3-compatible storage adapter (Cloudflare R2)
-- [ ] Magic-byte file type validation
+- [x] S3-compatible storage adapter (Cloudflare R2)
+- [x] Executable file blocking by magic bytes
+- [x] Deployment guide
 - [ ] Client-side (end-to-end) encryption with the key in the link fragment
-- [ ] Deployment guide
+- [ ] Master key rotation tool

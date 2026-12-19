@@ -13,6 +13,7 @@ import { getKek } from '../../crypto/keys.js';
 import { File, Share } from '../../models/index.js';
 import { storage } from '../../storage/index.js';
 import { logActivity } from '../activity/log.js';
+import { createExecutableBlocker } from './blockExecutables.js';
 import { streamDecrypted } from './streamFile.js';
 
 const r = Router();
@@ -43,7 +44,7 @@ async function processUpload(req, stream, info) {
   });
 
   try {
-    await storage.put(storageKey, stream, counter, createEncryptStream(dek));
+    await storage.put(storageKey, stream, createExecutableBlocker(), counter, createEncryptStream(dek));
     if (truncated) {
       await storage.delete(storageKey);
       return { status: 413, body: { error: `File exceeds ${env.MAX_FILE_MB} MB limit` } };
@@ -58,8 +59,9 @@ async function processUpload(req, stream, info) {
     await logActivity(req, 'FILE_UPLOADED', { fileId });
     return { status: 201, body: { file: toDto(file) } };
   } catch (e) {
-    console.error('upload failed:', e.message);
     await storage.delete(storageKey).catch(() => {}); // never leave partial blobs
+    if (e.code === 'BLOCKED_TYPE') return { status: 415, body: { error: e.message } };
+    console.error('upload failed:', e.message);
     return { status: 500, body: { error: 'Upload failed' } };
   } finally {
     dek.fill(0);
@@ -92,7 +94,7 @@ r.get('/:id/download', ah(async (req, res) => {
   const file = await File.findOne({ _id: req.params.id, ownerId: req.user._id });
   if (!file) throw new HttpError(404, 'Not found');
   await logActivity(req, 'FILE_DOWNLOADED', { fileId: file._id });
-  streamDecrypted(res, file);
+  await streamDecrypted(res, file);
 }));
 
 r.delete('/:id', ah(async (req, res) => {
