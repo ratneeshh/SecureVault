@@ -2,6 +2,8 @@
 
 Encrypted file storage and sharing. Files are encrypted before they reach the disk, and they can be shared through links that expire, cap their downloads, can be password-protected, and can be revoked.
 
+**Live demo:** https://securevault-95fn.onrender.com (free tier, the first load can take up to a minute to wake)
+
 **Stack:** Node.js, Express, MongoDB (Mongoose), React, Vite, Tailwind CSS
 **Crypto:** AES-256-GCM (chunked streaming), envelope encryption (per-file key wrapped by a master key), Argon2id
 **Tests:** 52 passing (crypto, executable blocker, storage adapters, and 26 API integration tests including a concurrency test)
