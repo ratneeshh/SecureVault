@@ -1,101 +1,117 @@
-# SecureVault
+<h1 align="center">SecureVault</h1>
 
-Encrypted file storage and sharing. Files are encrypted before they reach the disk, and they can be shared through links that expire, cap their downloads, can be password-protected, and can be revoked.
+<p align="center">
+  Encrypted file storage and sharing, with links that expire, cap their downloads and can be revoked.
+</p>
 
-**Live demo:** https://securevault-95fn.onrender.com (free tier, the first load can take up to a minute to wake)
+<p align="center">
+  <a href="https://securevault-95fn.onrender.com"><b>Live demo</b></a> &nbsp;·&nbsp;
+  <a href="docs/SECURITY.md">Security notes</a> &nbsp;·&nbsp;
+  <a href="docs/DEPLOYMENT.md">Deployment</a>
+</p>
 
-**Stack:** Node.js, Express, MongoDB (Mongoose), React, Vite, Tailwind CSS
-**Crypto:** AES-256-GCM (chunked streaming), envelope encryption (per-file key wrapped by a master key), Argon2id
-**Tests:** 52 passing (crypto, executable blocker, storage adapters, and 26 API integration tests including a concurrency test)
+<p align="center">
+  <img alt="tests" src="https://img.shields.io/badge/tests-52%20passing-17212f?style=flat-square">
+  <img alt="encryption" src="https://img.shields.io/badge/AES--256--GCM-chunked-17212f?style=flat-square">
+  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A5%2020.6-17212f?style=flat-square">
+</p>
 
-<!-- Add screenshots: save PNGs in docs/screenshots/ and reference them here, for example:
-![Files](docs/screenshots/files.png) -->
+<!--
+Add screenshots: save PNGs in docs/screenshots/, then replace this comment with:
 
-## Features
+<p align="center">
+  <img src="docs/screenshots/files.png" width="49%" alt="Files">
+  <img src="docs/screenshots/share.png" width="49%" alt="Share dialog">
+</p>
+-->
 
-- Register, sign in, sign out with server-side sessions (HttpOnly, SameSite=Strict cookie)
-- Upload files: streamed, size-limited, encrypted in 64 KB chunks, never held whole in memory
-- Native executables (Windows, Linux, macOS) are rejected by their magic bytes, whatever the file is named
-- Storage on local disk for development or any S3-compatible bucket (Cloudflare R2, AWS S3, MinIO) for deployment
-- Download with on-the-fly decryption; every chunk is authenticated before it is released
-- Share links with expiry, maximum downloads, optional password, and revocation
-- Activity log, including anonymous access to your share links
-- Rate limiting, account lockout, CSRF header guard, security headers, input validation
+The demo runs on free tiers, so the first request after a quiet period can take up to a minute.
 
-## Architecture
+## What it does
+
+Files are encrypted on the server before they are stored. The owner can download them any time, or create a share link for someone else. A link can have an expiry, a download limit and a password, and it can be revoked. Every access is recorded in an activity log, including downloads by people who aren't signed in.
+
+|  |  |
+|---|---|
+| **Encryption** | AES-256-GCM in 64 KB chunks. Each file has its own key, wrapped by a master key kept outside the database and storage. |
+| **Sharing** | 256-bit random tokens, stored only as hashes. Expiry, download cap, optional password, revocation. |
+| **Accounts** | Argon2id passwords, server-side sessions in an HttpOnly cookie, lockout after repeated failures. |
+| **Hardening** | Rate limits, CSRF header check, security headers, input validation, executable uploads rejected by content. |
+| **Storage** | Local disk in development, any S3-compatible bucket in production. |
+
+## How it works
 
 ```mermaid
 flowchart LR
-  B[Browser<br/>React + Vite] -- HTTPS, cookie session --> A[Express API]
-  A --> M[(MongoDB<br/>users, sessions, file metadata,<br/>wrapped keys, share hashes, activity)]
-  A --> S[(Blob storage<br/>encrypted files only)]
-  A -. fetches KEK .-> K[Master key<br/>env var in dev,<br/>KMS / secrets manager in prod]
+  B[Browser<br/>React] -- HTTPS --> A[Express API]
+  A --> M[(MongoDB<br/>metadata, wrapped keys,<br/>hashed tokens, activity)]
+  A --> S[(Object storage<br/>encrypted files only)]
+  A -. master key .-> K[Environment variable<br/>or key management service]
 ```
 
-The database and the blob storage never hold anything that can decrypt a file on its own. Decrypting needs the per-file key (stored wrapped in MongoDB) and the master key (kept outside both).
+Neither the database nor the storage can decrypt a file on its own. Decrypting needs the file's wrapped key from MongoDB and the master key from outside both.
 
-### Encryption design
+### Encrypting a file
 
-Each file gets its own random 256-bit data key (DEK). The DEK is wrapped by a master key (KEK) with AES-256-GCM, and the wrapping is bound to `fileId:ownerId:kekVersion`, so a wrapped key copied onto another file or owner fails to unwrap. The file itself is encrypted as a stream of chunks:
+A file is split into chunks, and each chunk is sealed separately:
 
 ```
 header (17 bytes)   "SVLT" | version | chunk size | 8-byte random nonce prefix
-chunk 0 .. N        ciphertext || 16-byte GCM tag
-per chunk           nonce = prefix || counter
-                    AAD   = header || counter || is-final-chunk flag
+each chunk          ciphertext + 16-byte GCM tag
+nonce               prefix + chunk counter
+authenticated data  header + chunk counter + "is this the last chunk" flag
 ```
+
+Each chunk is verified before its plaintext leaves the server, so a damaged file fails early instead of being served.
+
+<details>
+<summary>What this protects against</summary>
+
+<br>
 
 | Attack | Why it fails |
 |---|---|
-| Flip any byte of a chunk | GCM tag check fails before that chunk's plaintext is released |
-| Reorder chunks | The chunk counter is part of the nonce and AAD |
-| Cut off the end of the file | The last chunk is marked final in its AAD, so a truncated file has no valid final chunk |
-| Edit the header (chunk size, prefix) | The header is part of every chunk's AAD |
-| Move a wrapped key to another file | The file and owner ids are part of the key-wrapping AAD |
+| Changing bytes in a chunk | The GCM tag check fails before that chunk is released |
+| Reordering chunks | The counter is part of the nonce and the authenticated data |
+| Cutting the end off a file | The last chunk is flagged as final, so a shorter file has no valid ending |
+| Editing the header | The header is authenticated with every chunk |
+| Moving a wrapped key to another file | The file and owner ids are part of the key-wrapping data |
 
-The server also sends `Content-Length` equal to the plaintext size and aborts the connection on any failure, so a failed download is visibly incomplete instead of looking successful.
+</details>
 
 ### Share links
 
-A link carries a 256-bit random token. Only its SHA-256 hash is stored, so a database leak doesn't expose live links. Downloading checks, in order: link exists, not revoked, not expired, password correct (Argon2id), and then **atomically** claims a download with one database update (`downloadCount < maxDownloads`). Because the check and the increment are a single operation, parallel requests can't exceed the cap. This is verified by a test that fires 20 parallel downloads at a link capped at 3 and asserts exactly 3 succeed. Unknown, expired, revoked and used-up links all return the same 404 so link state isn't leaked.
+Only the SHA-256 hash of a link's token is stored, so a database leak doesn't expose working links. A download checks that the link exists, isn't revoked or expired, and that the password is right. It then claims a download with a single atomic database update, so parallel requests can't go past the limit. A test sends 20 simultaneous downloads to a link capped at 3 and expects exactly 3 to succeed. Unknown, expired, revoked and used-up links all return the same 404.
 
-## Project structure
+## Stack
 
-```
-server/
-  src/
-    config/        environment validation (zod)
-    crypto/        chunkCipher.js, envelope.js, keys.js, tokens.js
-    storage/       storage adapters: local disk and S3-compatible (R2, S3, MinIO)
-    models/        Mongoose models
-    middleware/    auth, CSRF guard, rate limits, error handling
-    modules/       auth, files, shares, activity
-  tests/           crypto unit tests + API integration tests
-client/
-  src/             React app (pages, components, API helpers)
-docs/              security design, limitations, deployment guide
-render.yaml        Render blueprint
-```
+| | |
+|---|---|
+| Backend | Node.js, Express, Mongoose, zod, busboy |
+| Frontend | React, Vite, Tailwind CSS |
+| Data | MongoDB, S3-compatible object storage |
+| Tests | Node's built-in test runner |
+| Demo hosting | Render, MongoDB Atlas, Supabase Storage |
 
-## Run locally
+## Run it locally
 
-Requirements: Node 20.6 or newer, and MongoDB (Docker or Atlas).
+You need Node 20.6 or newer and a MongoDB instance (Docker or Atlas).
 
 ```bash
-# 1. Database
+# database
 docker compose -f server/docker-compose.yml up -d
 
-# 2. API
+# API
 cd server
 npm install
 cp .env.example .env
-npm run gen-kek          # paste the output into KEK_V1 in .env
-npm run dev              # http://localhost:4000
+npm run gen-kek        # paste the output into KEK_V1 in .env
+npm run dev            # http://localhost:4000
 
-# 3. Client (second terminal)
+# client, in a second terminal
 cd client
 npm install
-npm run dev              # http://localhost:5173
+npm run dev            # http://localhost:5173
 ```
 
 The Vite dev server proxies `/api` to the API, so the browser sees a single origin.
@@ -104,46 +120,45 @@ The Vite dev server proxies `/api` to the API, so the browser sees a single orig
 
 ```bash
 cd server
-npm run test:unit          # crypto only, no database needed
-npm run test:integration   # needs MongoDB; uses a separate securevault_test database
+npm run test:unit          # crypto and file checks, no database needed
+npm run test:integration   # needs MongoDB, uses a separate test database
 npm test                   # everything
 ```
 
-The storage adapter tests also run against an S3-compatible server when `S3_TEST_ENDPOINT`, `S3_TEST_BUCKET`, `S3_TEST_ACCESS_KEY` and `S3_TEST_SECRET_KEY` are set (for example a local MinIO).
+The integration tests run the real API against a real database. They cover sign-in and lockout, access between users, tamper detection, size limits, link expiry and revocation, passwords, and the concurrent download limit. The storage tests also run against an S3-compatible server when the `S3_TEST_*` variables are set, for example a local MinIO.
 
-What the integration tests cover: authentication and lockout, session invalidation, CSRF guard, Argon2id storage, ciphertext on disk, tamper detection, size-limit handling, IDOR checks across users, NoSQL-injection payloads, hashed share tokens, the 20-parallel-download cap, expired and revoked links, password handling, response headers, and the activity log.
+<details>
+<summary>API reference</summary>
 
-## API
+<br>
 
-All state-changing requests need the header `X-Requested-With: SecureVault`.
+State-changing requests need the header `X-Requested-With: SecureVault`.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | POST | `/api/auth/register`, `/login`, `/logout` | Account and session |
 | GET | `/api/auth/me` | Current user |
-| GET | `/api/files` | List own files |
+| GET | `/api/files` | List your files |
 | POST | `/api/files` | Upload (multipart, field `file`) |
 | GET | `/api/files/:id/download` | Download and decrypt (owner only) |
-| DELETE | `/api/files/:id` | Delete file, blob and links |
-| POST | `/api/shares` | Create link (returns the URL once) |
-| GET | `/api/shares` | List own links |
-| DELETE | `/api/shares/:id` | Revoke link |
+| DELETE | `/api/files/:id` | Delete a file, its stored copy and its links |
+| POST | `/api/shares` | Create a link (the URL is returned once) |
+| GET | `/api/shares` | List your links |
+| DELETE | `/api/shares/:id` | Revoke a link |
 | GET | `/api/s/:token/meta` | Public link info |
 | POST | `/api/s/:token/download` | Public download (`{ password? }`) |
-| GET | `/api/activity` | Recent events on own account and files |
+| GET | `/api/activity` | Recent events on your account and files |
 
-## Security notes
+</details>
 
-See [docs/SECURITY.md](docs/SECURITY.md) for the threat model, what is and isn't protected, and known limitations. The short version: this protects against leaks of the database or the storage, stolen or guessed share links, and tampered files. It does **not** protect against a fully compromised running server, because the server holds the keys while serving downloads.
+## Limits
 
-## Deploying
-
-See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): Render for the app, MongoDB Atlas for metadata, Cloudflare R2 for encrypted files, all on free tiers.
+SecureVault protects against a leaked database or storage bucket, stolen or guessed links, and tampered files. It does not protect against someone who has taken over the running server, because the server holds the keys while it serves downloads. File names and sizes are stored unencrypted. [docs/SECURITY.md](docs/SECURITY.md) has the full threat model and a list of known gaps.
 
 ## Roadmap
 
-- [x] S3-compatible storage adapter (Cloudflare R2)
-- [x] Executable file blocking by magic bytes
+- [x] S3-compatible storage
+- [x] Executable upload blocking
 - [x] Deployment guide
-- [ ] Client-side (end-to-end) encryption with the key in the link fragment
+- [ ] Client-side encryption, with the key in the link fragment so the server never sees it
 - [ ] Master key rotation tool
