@@ -17,10 +17,12 @@ services:
         value: ../client/dist
       - key: STORAGE_DRIVER
         value: s3
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
       - key: S3_REGION
-        value: auto
+        sync: false
       - key: MAX_FILE_MB
-        value: "50"
+        value: "45"
       - key: KEK_CURRENT_VERSION
         value: "1"
       - key: CLIENT_ORIGIN        # your public URL, e.g. https://securevault-xxxx.onrender.com

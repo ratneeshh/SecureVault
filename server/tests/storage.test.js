@@ -25,7 +25,7 @@ if (process.env.S3_TEST_ENDPOINT) {
       const { CreateBucketCommand } = await import('@aws-sdk/client-s3');
       const st = new S3Storage({
         bucket: process.env.S3_TEST_BUCKET,
-        region: 'us-east-1',
+        region: process.env.S3_TEST_REGION || 'us-east-1',
         endpoint: process.env.S3_TEST_ENDPOINT,
         accessKeyId: process.env.S3_TEST_ACCESS_KEY,
         secretAccessKey: process.env.S3_TEST_SECRET_KEY,
